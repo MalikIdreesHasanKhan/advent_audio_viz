@@ -2,15 +2,400 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Audio Visualizer</title>
-</head>
-<body>
-    <input type="file" id="file" accept="audio/*">
-    <audio id="audio" controls></audio>
-    <canvas id="canvas" width="800" height="300"></canvas>
 
-    <script>
-        // javascript goes here later!
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #080a09;
+        }
+
+        #room {
+            position: fixed;
+            inset: 0;
+        }
+
+        #room canvas {
+            display: block;
+        }
+        #room::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background: radial-gradient(
+                ellipse at 50% 45%,
+                transparent 30%,
+                rgba(0, 0, 0, 0.15) 65%,
+                rgba(0, 0, 0, 0.6) 100%
+            );
+        }
+
+        #canvas {
+            display: none;
+        }
+
+        .audio-controls {
+            position: fixed;
+            bottom: 25px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 12px 18px;
+            background: rgba(12, 20, 16, 0.85);
+            backdrop-filter: blur(16px);
+            border: 1px solid #405345;
+            border-radius: 12px;
+            color: #baffd4;
+            font-family: monospace;
+            color-scheme: dark;
+        }
+
+        #file {
+            display: none;
+        }
+
+        #load-audio {
+            cursor: pointer;
+            letter-spacing: 2px;
+            color: #baffd4;
+            font: inherit;
+            background: transparent;
+            border: 1px solid #405345;
+            border-radius: 6px;
+            padding: 10px 12px;
+            white-space: nowrap;
+        }
+
+        #load-audio:hover {
+            background: #243b2c;
+        }
+
+        @media (max-width: 520px) {
+            .audio-controls {
+                width: calc(100% - 44px);
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 8px;
+            }
+            #audio {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="room"></div>
+
+    <div class="audio-controls">
+        <button id="load-audio" type="button">LOAD AUDIO</button>
+        <input type="file" id="file" accept="audio/*">
+        <audio id="audio" controls></audio>
+    </div>
+
+    <canvas id="canvas" width="800" height="600"></canvas>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+        const file = document.getElementById('file');
+        const audio = document.getElementById('audio');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        const scene = new THREE.Scene();
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x080a09);
+
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
+
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 0.8;
+
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const environment = new RoomEnvironment();
+        const environmentTarget = pmrem.fromScene(environment, 0.04);
+
+        scene.environment = environmentTarget.texture;
+        scene.environmentIntensity = 0.08;
+
+        environment.dispose();
+        pmrem.dispose();
+
+        document.getElementById('room').appendChild(renderer.domElement);
+
+        const loader = new GLTFLoader();
+        const gltf = await loader.loadAsync('./room.glb');
+        const room = gltf.scene;
+        scene.add(room);
+        const skyTexture = await new THREE.TextureLoader().loadAsync("./night.jpg");
+        skyTexture.colorSpace = THREE.SRGBColorSpace;
+        skyTexture.flipY = false;
+
+        room.getObjectByName("Night_view").material = new THREE.MeshBasicMaterial({
+            map: skyTexture,
+            toneMapped: false,
+            color: 0x99aabb
+        });
+
+        room.getObjectByName("Moon").visible = false;
+
+        for (let i = 0; i < 18; i++) {
+            const name = "Star_" + String(i).padStart(2, "0");
+            room.getObjectByName(name).visible = false;
+        }
+
+        room.getObjectByName('LAMP_WARM_LIGHT').intensity = 0.65;
+        room.getObjectByName('MOONLIGHT').intensity = 0.5;
+        room.getObjectByName('SOFT_FILL').intensity = 0.8;
+        const crtGlow = room.getObjectByName('CRT_GLOW');
+        crtGlow.intensity = 0.015;
+
+        room.traverse((obj) => {
+            if (obj.isMesh) {
+                obj.castShadow = true;
+                obj.receiveShadow = true;
+            }
+        });
+
+        const lamp = room.getObjectByName('LAMP_WARM_LIGHT');
+        lamp.color.set(0xffd2a0);
+        lamp.castShadow = true;
+        lamp.shadow.mapSize.set(1024, 1024);
+        lamp.shadow.radius = 4;
+        lamp.shadow.bias = -0.0001;
+        lamp.shadow.normalBias = 0.005;
+
+        const screen = room.getObjectByName('CRT_SCREEN');
+        const screenTexture = new THREE.CanvasTexture(canvas);
+
+        screenTexture.flipY = false;
+        screenTexture.colorSpace = THREE.SRGBColorSpace;
+
+        screen.material = new THREE.MeshBasicMaterial({
+            map: screenTexture,
+            toneMapped: false
+        });
+
+        screen.castShadow = false;
+        screen.receiveShadow = false;
+
+        const camera = gltf.cameras[0];
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.zoom = 1.15;
+        camera.updateProjectionMatrix();
+
+        scene.add(new THREE.AmbientLight(0x9db9ce, 0.15));
+
+        window.addEventListener('resize', () => {
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+        });
+        const basePosition = camera.position.clone();
+
+        const focus = room.getObjectByName("CAMERA_FOCUS").getWorldPosition(new THREE.Vector3());
+        
+        let mouseX = 0;
+        let mouseY = 0;
+
+        window.addEventListener('mousemove', (event) => {
+            mouseX = (event.clientX / window.innerWidth) - 0.5;
+            mouseY = 0.5 - event.clientY / window.innerHeight;
+        });
+
+        // Set up the audio 
+        const audioCtx = new AudioContext();
+        const source = audioCtx.createMediaElementSource(audio);
+        const analyzer = audioCtx.createAnalyser();
+
+        source.connect(analyzer);
+        analyzer.connect(audioCtx.destination);
+        analyzer.fftSize = 2048;
+        analyzer.smoothingTimeConstant = 0.8;
+
+        const data = new Uint8Array(analyzer.frequencyBinCount);
+        const waveData = new Uint8Array(analyzer.fftSize);
+
+        audio.onplay = () => audioCtx.resume();
+
+//low res static
+        const noiseCanvas = document.createElement("canvas");
+        noiseCanvas.width = 160;
+        noiseCanvas.height = 120;
+
+        const noiseCtx = noiseCanvas.getContext("2d");
+        const noise = noiseCtx.createImageData(160, 120);
+        let lastNoise = -100;
+        let signal = 0;
+
+        function genNoise() {
+            for (let i = 0; i < noise.data.length; i += 4) {
+                const value = Math.random() * 95;
+                noise.data[i] = value * 0.65;
+                noise.data[i + 1] = value;
+                noise.data[i + 2] = value * 0.75;
+                noise.data[i + 3] = 255;
+            }
+            noiseCtx.putImageData(noise, 0, 0);
+        }
+
+        const trail = document.createElement("canvas");
+        trail.width = canvas.width;
+        trail.height = canvas.height;
+        const tctx = trail.getContext("2d");
+
+        function drawCRT(time) {
+            const w = canvas.width;
+            const h = canvas.height;
+            const playing = !audio.paused && !audio.ended;
+
+            signal += ((playing ? 1 : 0) - signal) * 0.05;
+
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#06130b';
+            ctx.fillRect(0, 0, w, h);
+
+            if (signal < 0.99) {
+                if (time - lastNoise > 70) {
+                    genNoise();
+                    lastNoise = time;
+                }
+
+                ctx.globalAlpha = (1 - signal) * 0.55;
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(noiseCanvas, 0, 0, w, h);
+
+                ctx.globalAlpha = 1 - signal;
+                ctx.fillStyle = '#aaffbb';
+                ctx.font = "bold 36px monospace";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.shadowColor = '#66ff99';
+                ctx.shadowBlur = 15;
+                ctx.fillText("NO SIGNAL", w / 2, h / 2);
+                ctx.font = "20px monospace";
+                ctx.shadowBlur = 0;
+            }
+
+            tctx.globalCompositeOperation = "destination-out";
+            tctx.fillStyle = "rgba(0,0,0,0.18)";
+            tctx.fillRect(0, 0, w, h);
+            tctx.globalCompositeOperation = "source-over";
+
+            if (signal > 0.005) {
+                analyzer.getByteFrequencyData(data);
+
+                let bass = 0;
+                for (let i = 1; i < 24; i++) {
+                    bass += data[i];
+                }
+                bass /= 23 * 255;
+
+                crtGlow.intensity = THREE.MathUtils.lerp(crtGlow.intensity, 0.015 + bass * 0.3 * signal, 0.1);
+
+                analyzer.getByteTimeDomainData(waveData);
+
+                if (playing) {
+                    tctx.beginPath();
+
+                    for (let i = 0; i < waveData.length; i++) {
+                        const x = i / (waveData.length - 1) * w;
+                        const value = (waveData[i] - 128) / 128;
+                        const y = h / 2 + value * h * 0.4;
+
+                        if (i === 0) tctx.moveTo(x, y);
+                        else tctx.lineTo(x, y);
+                    }
+
+                    tctx.strokeStyle = "#baffd4";
+                    tctx.lineWidth = 3;
+                    tctx.shadowColor = "#6dffa2";
+                    tctx.shadowBlur = 18;
+                    tctx.stroke();
+                    tctx.shadowBlur = 0;
+                }
+
+                ctx.globalAlpha = signal;
+                ctx.drawImage(trail, 0, 0);
+            }
+
+            // CRT scanlines.
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+            for (let y = 0; y < h; y += 4) {
+                ctx.fillRect(0, y, w, 1);
+            }
+            if (!playing) {
+                crtGlow.intensity = THREE.MathUtils.lerp(crtGlow.intensity, 0.015, 0.05);
+
+            }
+            screenTexture.needsUpdate = true;
+        }
+
+        renderer.setAnimationLoop((time) => {
+            camera.position.x = THREE.MathUtils.lerp(camera.position.x, basePosition.x + mouseX * 0.20, 0.05);
+            camera.position.y = THREE.MathUtils.lerp(camera.position.y, basePosition.y + mouseY * 0.12, 0.05);
+
+            camera.lookAt(focus);
+            drawCRT(time);
+            renderer.render(scene, camera);
+        });
+
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+
+        function hitsScreen(event) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointer.x = (event.clientX - rect.left) / rect.width * 2 - 1;
+            pointer.y = -(event.clientY - rect.top) / rect.height * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+            return raycaster.intersectObject(screen, true).length > 0;
+        }
+
+        renderer.domElement.addEventListener("click", event => {
+            if (hitsScreen(event)) file.click();
+        });
+
+        renderer.domElement.addEventListener("pointermove", event => {
+            renderer.domElement.style.cursor = hitsScreen(event) ? "pointer" : "default";
+        });
+
+        let audioURL = "";
+
+        document.getElementById("load-audio").onclick = () => file.click();
+
+        file.onchange = () => {
+            URL.revokeObjectURL(audioURL);
+            audioURL = URL.createObjectURL(file.files[0]);
+
+            audio.src = audioURL;
+            audioCtx.resume();
+            audio.play();
+            file.value = "";
+        };
+
     </script>
 </body>
 </html>
